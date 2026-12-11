@@ -1,6 +1,6 @@
 # Read-only scan of 100 non-Shopify stores
 
-The same 100 origins were scanned twice with `lanecheck scan --readonly`. Both runs were GET-only, used `lanecheck-scan/0.1`, waited at least 2 seconds between requests to a host, obeyed `robots.txt` for that user-agent, and stopped on a block or challenge. Per-store rows are not in this repository. The tables below are the aggregates. The first run did not follow same-registrable-domain redirects. The second run, after the fixes below, did.
+The same 100 origins were scanned twice with `lanecheck scan --readonly`. Both runs were GET-only, used `lanecheck-scan/0.1`, waited at least 2 seconds between requests to a host, obeyed `robots.txt` for that user-agent, and stopped on a block or challenge. Per-store data is private. It is not in this repository, and the aggregate counts in the tables below cannot be reproduced from the repository. The first run did not follow same-registrable-domain redirects. The second run, after the fixes below, did.
 
 Fixes in the second run:
 
@@ -84,6 +84,7 @@ No ACP discovery document validated. No request was a POST, and none targeted a 
 
 ## Limits
 
+- Per-store data is private. It is not in this repository, and these aggregate counts cannot be reproduced from the repository.
 - At most three product pages are fetched, and only URLs the homepage or a product sitemap exposed. 27 of the 76 readable stores still yielded no product URL, and 51 had no Product on the pages that were fetched.
 - JSON-LD and microdata that appear only after JavaScript runs are invisible.
 - A redirect off the registrable domain is not followed. A redirect to `/cart`, `/checkout`, or a login path is not followed.

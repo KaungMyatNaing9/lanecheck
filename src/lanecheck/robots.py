@@ -11,14 +11,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import unquote
 
-from lanecheck.agents import TOKENS, AgentToken
+from lanecheck.agents import TOKENS
 from lanecheck.http_client import Client
 from lanecheck.model import evidence, make_check, worst
 
 _COMMENT = re.compile(r"\s+#.*$")
-_HREF = re.compile(r"""href\s*=\s*["']([^"'#]+)["']""", re.IGNORECASE)
 
 
 @dataclass
@@ -180,18 +179,16 @@ def check_robots(client: Client, origin: str) -> dict:
 
 
 def _paths_to_check(client: Client, origin: str) -> list[str]:
+    """Homepage, cart, checkout, and the same product paths the product check fetches."""
     paths = ["/", "/cart", "/checkout"]
     page = client.get(origin + "/", headers={"Accept": "text/html, */*;q=0.1"})
-    if page.status == 200:
-        for href in _HREF.findall(page.text()):
-            absolute = urljoin(origin + "/", href)
-            parsed = urlparse(absolute)
-            if parsed.netloc and parsed.netloc != urlparse(origin).netloc:
-                continue
-            path = normalize_path(parsed.path)
-            if path.startswith("/products/") or path in {"/cart", "/checkout"}:
-                if path not in paths:
-                    paths.append(path)
-            if len(paths) >= 8:
-                break
+    if page.status != 200:
+        return paths
+    from lanecheck.products import _owner_sitemap_urls, _product_paths
+
+    for path in _product_paths(page.text(), origin, _owner_sitemap_urls(client, origin)):
+        if path not in paths:
+            paths.append(path)
+        if len(paths) >= 8:
+            break
     return paths

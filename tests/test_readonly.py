@@ -253,10 +253,7 @@ def test_redirects_product_discovery_and_offsite_homepage():
                 self._send(200, html, "text/html")
                 return
             if path == "/sitemap.xml":
-                xml = """<?xml version="1.0"?><urlset>
-                <url><loc>%s/blue-hat/</loc></url>
-                </urlset>""" % self.headers.get("Host")
-                # Host has no scheme; build from the request path's server later.
+                # Empty on purpose. A loc built from the Host header has no scheme.
                 self._send(200, b"<urlset></urlset>", "application/xml")
                 return
             if path == "/product-page/hat":
@@ -289,7 +286,6 @@ def test_redirects_product_discovery_and_offsite_homepage():
             self._send(404, b"no", "text/plain")
 
         def _redirect(self, location):
-            body = b""
             self.send_response(301)
             self.send_header("Location", location)
             self.send_header("Content-Length", "0")
