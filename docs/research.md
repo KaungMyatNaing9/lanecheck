@@ -58,7 +58,7 @@ Discovery:
 - A 404 means the seller does not advertise ACP. lanecheck warns, because a UCP-only store is in scope. A present but invalid document fails.
 - Cart paths in [openapi.cart.yaml for 2026-04-17](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/blob/9abf303f48088d170503a54502d612b8b1997897/spec/2026-04-17/openapi/openapi.cart.yaml): `POST /carts`, `GET` and `PUT /carts/{id}`, `POST /carts/{id}/cancel`.
 - The checkout OpenAPI requires `API-Version` and, in the 2026-01-30 file, `Authorization`. The probe sends `API-Version: 2026-04-17` and sends `Authorization` only when `--acp-token` is passed. It does not invent a bearer token. A 401 fails the ACP flow with that hint.
-- Product feeds are a separate ACP surface ([OpenAI feed guide](https://developers.openai.com/commerce/guides/submit-product-feeds)). The discovery RFC lists product catalog discovery as a non-goal. lanecheck does not fetch an ACP feed. Product facts come from JSON-LD and, when present, the UCP catalog.
+- Product feeds are a separate ACP surface ([OpenAI feed guide](https://developers.openai.com/commerce/guides/submit-product-feeds)). The discovery RFC lists product catalog discovery as a non-goal. lanecheck does not fetch an ACP feed. Product facts come from JSON-LD, microdata, and, when present, the UCP catalog.
 
 ## Web Bot Auth and HTTP message signatures
 

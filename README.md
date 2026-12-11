@@ -16,7 +16,7 @@ The name `lanecheck` returned 404 from the npm registry and from PyPI on 2026-11
 | `ucp_flow` | `POST /catalog/search`, `POST /carts`, `POST /checkout-sessions`, then `GET` the cart and the session. The session status is pre-payment. |
 | `acp_discovery` | `GET /.well-known/acp.json` matches the Agentic Commerce Protocol `DiscoveryResponse` schema from release `2026-04-17`. A 404 is a warning. |
 | `acp_flow` | `POST /carts` when advertised, then `POST /checkout_sessions` with `line_items`, `currency`, and `capabilities`, then `GET` the session. No `complete` call. |
-| `product_data` | Readable product records have a valid GTIN, a numeric price with currency, availability, shipping, and returns, from schema.org JSON-LD or the UCP catalog. |
+| `product_data` | Readable product records have a valid GTIN, a numeric price with currency, availability, shipping, and returns, from schema.org JSON-LD, microdata, or the UCP catalog. |
 | `webmcp` | The homepage HTML contains `document.modelContext.registerTool` or a `toolname` attribute whose name looks like catalog, cart, or checkout. Tools are not executed. |
 
 Reports are printed in the terminal and can be written as JSON and Markdown. Each check is `pass`, `fail`, or `warn`, with evidence and a fix hint.
@@ -47,7 +47,7 @@ python -m fixtures.store shoddy --port 8765
 lanecheck http://127.0.0.1:8765
 ```
 
-`lanecheck scan --readonly` is a separate mode for public pages on sites you do not own. It only sends GET requests for `robots.txt`, `/.well-known/ucp`, `/.well-known/acp.json`, the homepage, sitemap product URLs, and at most three product pages. The read-only scan follows same-registrable-domain redirects (up to 4 hops). It uses the user-agent `lanecheck-scan/0.1`, waits at least two seconds between requests to a host, obeys robots.txt for that user-agent, and records a block or challenge without retrying. It does not post, sign, log in, or open a checkout. The owner probe above is unchanged and still refuses origins you do not mark with `--i-own-this`.
+`lanecheck scan --readonly` is a separate mode for public pages on sites you do not own. It only sends GET requests for `robots.txt`, `/.well-known/ucp`, `/.well-known/acp.json`, the homepage, sitemap product URLs, and at most three product pages. The read-only scan follows same-registrable-domain redirects (up to 4 hops). It uses the user-agent `lanecheck-scan/0.1`, waits at least two seconds between requests to a host, obeys robots.txt for that user-agent, and records a block or challenge without retrying. It does not post, sign, log in, or open a checkout. The owner probe still refuses origins you do not mark with `--i-own-this`. Its product check uses the same product-path discovery as this scanner (markers such as `/products/`, `/product/`, `/product-page/`, `/produto/`, and `/item/`, JSON-LD product URLs, and sitemap product locs) and reads microdata as well as JSON-LD. It still does not follow redirects.
 
 Against your own staging origin:
 
@@ -67,7 +67,7 @@ Every run prints this boundary:
 pytest
 ```
 
-The suite is 29 tests. It starts local fixtures, including the read-only scanner, and does not contact any public store.
+The suite is 31 tests. It starts local fixtures, including the read-only scanner, and does not contact any public store.
 
 ## Limitations
 

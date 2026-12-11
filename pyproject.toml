@@ -16,7 +16,7 @@ dependencies = [
 lanecheck = "lanecheck.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.8"]
 
 [project.urls]
 Documentation = "https://github.com/Universal-Commerce-Protocol/ucp"
@@ -32,3 +32,11 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+# Pyflakes and pycodestyle errors only. Import sorting and style rules are off.
+select = ["E4", "E7", "E9", "F"]

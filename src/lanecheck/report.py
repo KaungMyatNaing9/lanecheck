@@ -38,7 +38,7 @@ def render_text(report: dict[str, Any]) -> str:
 def render_markdown(report: dict[str, Any]) -> str:
     counts = report["summary"]
     lines = [
-        f"# lanecheck report",
+        "# lanecheck report",
         "",
         f"- Target: `{report['target']}`",
         f"- Generated: {report['generated_at']}",

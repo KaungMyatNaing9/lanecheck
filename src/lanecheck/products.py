@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
 
 from html.parser import HTMLParser
 
@@ -17,7 +16,6 @@ _LD = re.compile(
     r"""<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
     re.IGNORECASE | re.DOTALL,
 )
-_HREF = re.compile(r"""href\s*=\s*["']([^"'#]+)["']""", re.IGNORECASE)
 _GTIN_KEYS = ("gtin", "gtin8", "gtin12", "gtin13", "gtin14")
 _AVAILABILITY = {"instock", "outofstock", "preorder", "backorder", "soldout", "discontinued", "limitedavailability"}
 _UCP_AVAILABILITY = {"in_stock", "backorder", "preorder", "out_of_stock", "discontinued"}
@@ -94,7 +92,7 @@ def check_products(origin: str, timeout: float, catalog: dict[str, Any] | None) 
     home = agent.get(origin + "/", headers={"Accept": "text/html, */*;q=0.1"})
     pages = [("homepage", home)]
     if home.status == 200:
-        for path in _product_paths(home.text(), origin)[:3]:
+        for path in _product_paths(home.text(), origin, _owner_sitemap_urls(agent, origin)):
             pages.append((path, agent.get(origin + path, headers={"Accept": "text/html, */*;q=0.1"})))
     records: list[dict[str, Any]] = []
     blocked = []
@@ -105,14 +103,21 @@ def check_products(origin: str, timeout: float, catalog: dict[str, Any] | None) 
         for record in assess_jsonld(extract_jsonld_products(page.text())):
             record["page"] = label
             records.append(record)
+        for record in assess_jsonld(extract_microdata_products(page.text())):
+            record["source"] = "microdata"
+            record["page"] = label
+            records.append(record)
     if catalog:
         records.extend(assess_ucp_catalog(catalog))
     browser_note = None
-    if blocked and not any(record["source"] == "json-ld" for record in records):
+    if blocked and not any(record["source"] in {"json-ld", "microdata"} for record in records):
         browser = Client(BROWSER_UA, origin, timeout=timeout)
         alt = browser.get(origin + "/", headers={"Accept": "text/html, */*;q=0.1"})
         if alt.status == 200:
             alt_records = assess_jsonld(extract_jsonld_products(alt.text()))
+            for record in assess_jsonld(extract_microdata_products(alt.text())):
+                record["source"] = "microdata"
+                alt_records.append(record)
             browser_note = evidence(
                 "A non-agent fetch could read the homepage. That does not help an agent that was blocked.",
                 status=alt.status,
@@ -132,7 +137,7 @@ def check_products(origin: str, timeout: float, catalog: dict[str, Any] | None) 
                 "fail",
                 "No product structured data was readable with the agent user-agent.",
                 items,
-                "Let the agent user-agent read product pages, and put GTIN, price, availability, shipping, and returns in JSON-LD or the UCP catalog.",
+                "Let the agent user-agent read product pages, and put GTIN, price, availability, shipping, and returns in JSON-LD, microdata, or the UCP catalog.",
             ),
             agent.calls,
         )
@@ -163,7 +168,7 @@ def check_products(origin: str, timeout: float, catalog: dict[str, Any] | None) 
             status,
             summary + f" Missing: {', '.join(fields)}.",
             items,
-            "Add a valid GTIN (check digit included), a numeric price with currency, availability, shipping details, and a return policy. JSON-LD Offer fields and UCP variant barcodes both count.",
+            "Add a valid GTIN (check digit included), a numeric price with currency, availability, shipping details, and a return policy. JSON-LD and microdata Offer fields, and UCP variant barcodes, all count.",
         ),
         agent.calls,
     )
@@ -389,14 +394,29 @@ def _microdata_as_product(item: dict[str, Any]) -> dict[str, Any] | None:
     return product
 
 
-def _product_paths(html: str, origin: str) -> list[str]:
-    paths = []
-    host = urlparse(origin).netloc
-    for href in _HREF.findall(html):
-        absolute = urljoin(origin + "/", href)
-        parsed = urlparse(absolute)
-        if parsed.netloc and parsed.netloc != host:
-            continue
-        if parsed.path.startswith("/products/") and parsed.path not in paths:
-            paths.append(parsed.path)
-    return paths
+def _owner_sitemap_urls(agent: Client, origin: str) -> list[str]:
+    """Product URLs from the same sitemap seeds the read-only scanner fetches."""
+    from lanecheck.readonly import _forbidden_path, collect_sitemap_product_urls
+    from lanecheck.safety import same_origin
+
+    def fetch(path: str) -> tuple[int, str, bool] | None:
+        bare = path.split("?", 1)[0]
+        if not bare.startswith("/") or bare.startswith("//"):
+            return None
+        if "sitemap" not in bare.lower() or _forbidden_path(bare):
+            return None
+        result = agent.get(
+            origin + bare,
+            headers={"Accept": "application/xml, text/xml, text/plain;q=0.5, */*;q=0.1"},
+        )
+        usable = result.status == 200 and not is_block(result)
+        return (result.status, result.text() if usable else "", usable)
+
+    return collect_sitemap_product_urls(origin, fetch, same_origin)
+
+
+def _product_paths(html: str, origin: str, extra_urls: list[str] | None = None) -> list[str]:
+    """Same-origin product paths using the read-only scanner's discovery rules."""
+    from lanecheck.readonly import owner_product_paths
+
+    return owner_product_paths(html, origin, extra_urls)

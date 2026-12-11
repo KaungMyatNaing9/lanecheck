@@ -27,7 +27,7 @@ from lanecheck.products import (
     extract_microdata_products,
 )
 from lanecheck.robots import allowed, normalize_path, parse_robots
-from lanecheck.safety import SafetyError, _is_forbidden_ip, _is_loopback, _parse
+from lanecheck.safety import SafetyError, _is_forbidden_ip, _is_loopback, _parse, same_origin
 from lanecheck.ucp_check import validate_business_profile
 from http.client import InvalidURL
 from urllib.error import HTTPError, URLError
@@ -503,33 +503,109 @@ def _token_verdicts(groups, path: str) -> dict[str, str]:
     return {token.token: ("allow" if allowed(groups, token.token, path) else "disallow") for token in TOKENS}
 
 
-def _product_targets(client: ReadOnlyClient, html: str, origin: str, groups) -> list[str]:
-    chosen: list[str] = []
-    candidates = []
+def html_product_candidates(html: str, origin: str) -> list[str]:
+    """Product URL candidates from one HTML page, in scanner order.
+
+    JSON-LD product and item-list URLs, then anchors whose tag mentions a
+    product, then hrefs on a platform product path (`/product/`, `/products/`,
+    `/product-page/`, `/produto/`, `/item/`, and the other markers).
+    """
+    candidates: list[str] = []
     candidates.extend(_jsonld_product_urls(html))
     candidates.extend(_markup_product_hrefs(html))
-    candidates.extend(href for href in _hrefs(html) if is_platform_product_path(urlparse(urljoin(origin + "/", href)).path or "/"))
-    candidates.extend(_sitemap_product_urls(client, origin, groups))
+    candidates.extend(
+        href
+        for href in _hrefs(html)
+        if is_platform_product_path(urlparse(urljoin(origin + "/", href)).path or "/")
+    )
+    return candidates
+
+
+def iter_product_path_choices(
+    candidates: list[str],
+    origin: str,
+    same_site: Callable[[str, str], bool],
+):
+    """Yield `(absolute_url, path)` for candidates that stay on `same_site`."""
     for match in candidates:
-        if len(chosen) >= MAX_PRODUCT_PAGES:
-            break
         absolute = urljoin(origin + "/", match)
-        if not _requestable(absolute) or not same_store(absolute, origin):
+        if not _requestable(absolute) or not same_site(absolute, origin):
             continue
         path = normalize_path(urlparse(absolute).path or "/")
         if _forbidden_path(path) or path in {"/", ""}:
             continue
-        if groups is not None and not allowed(groups, SCAN_TOKEN, path):
+        yield absolute, path
+
+
+def owner_product_paths(
+    html: str,
+    origin: str,
+    extra_urls: list[str] | None = None,
+    *,
+    limit: int = MAX_PRODUCT_PAGES,
+) -> list[str]:
+    """Same-origin product paths for the owner probe.
+
+    HTML candidates use `html_product_candidates`. `extra_urls` are sitemap
+    product URLs, appended in the same order the scanner uses. The owner
+    client refuses any other origin and does not follow redirects, so this
+    keeps only exact-origin paths.
+    """
+    candidates = html_product_candidates(html, origin)
+    candidates.extend(extra_urls or [])
+    chosen: list[str] = []
+    for _absolute, path in iter_product_path_choices(candidates, origin, same_origin):
+        if path in chosen:
             continue
-        if not client.allow_product(path):
-            continue
-        url = f"{urlparse(absolute).scheme}://{urlparse(absolute).netloc}{path}"
-        if url not in chosen:
-            chosen.append(url)
+        if len(chosen) >= limit:
+            break
+        chosen.append(path)
     return chosen
 
 
-def _sitemap_product_urls(client: ReadOnlyClient, origin: str, groups) -> list[str]:
+def interpret_sitemap(
+    path: str,
+    xml: str,
+    origin: str,
+    same_site: Callable[[str, str], bool],
+) -> tuple[list[str], list[str]]:
+    """Return `(product_urls, child_sitemap_paths)` from one sitemap body.
+
+    A sitemap index contributes child paths whose loc mentions "product".
+    A urlset contributes locs when the file path mentions "product" or the
+    loc path is a platform product path.
+    """
+    locs = _sitemap_locs(xml)
+    if "<sitemapindex" in xml.lower():
+        children: list[str] = []
+        for loc in locs:
+            if "product" not in loc.lower() or not _requestable(loc) or not same_site(loc, origin):
+                continue
+            children.append(normalize_path(urlparse(loc).path or "/"))
+        return [], children
+    found: list[str] = []
+    product_file = "product" in path.lower()
+    for loc in locs:
+        if not _requestable(loc) or not same_site(loc, origin):
+            continue
+        loc_path = normalize_path(urlparse(loc).path or "/")
+        if product_file or is_platform_product_path(loc_path):
+            found.append(loc)
+    return found, []
+
+
+def collect_sitemap_product_urls(
+    origin: str,
+    fetch: Callable[[str], tuple[int, str, bool] | None],
+    same_site: Callable[[str, str], bool],
+) -> list[str]:
+    """Fetch at most `MAX_SITEMAPS` sitemap documents and return product URLs.
+
+    `fetch(path)` returns None to skip a path without counting it (robots, or
+    a path the client will not request). Otherwise it returns
+    `(status, body, usable)`. A counted response that is not usable contributes
+    no URLs.
+    """
     found: list[str] = []
     queue = list(SITEMAP_SEEDS)
     seen: set[str] = set()
@@ -539,33 +615,54 @@ def _sitemap_product_urls(client: ReadOnlyClient, origin: str, groups) -> list[s
         if path in seen:
             continue
         seen.add(path)
-        if groups is not None and not allowed(groups, SCAN_TOKEN, path):
+        outcome = fetch(path)
+        if outcome is None:
             continue
-        try:
-            client.allow_sitemap(path)
-        except ReadOnlyViolation:
-            continue
-        result = client.get(origin + path)
+        _status, text, usable = outcome
         fetched += 1
-        if result.status != 200 or challenge(result) or getattr(result, "offsite", ""):
+        if not usable:
             continue
-        locs = _sitemap_locs(result.text())
-        if "<sitemapindex" in result.text().lower():
-            for loc in locs:
-                if "product" not in loc.lower() or not _requestable(loc) or not same_store(loc, origin):
-                    continue
-                child = normalize_path(urlparse(loc).path or "/")
+        products, children = interpret_sitemap(path, text, origin, same_site)
+        if "<sitemapindex" in text.lower():
+            for child in children:
                 if child not in seen:
                     queue.append(child)
             continue
-        product_file = "product" in path.lower()
-        for loc in locs:
-            if not _requestable(loc) or not same_store(loc, origin):
-                continue
-            loc_path = normalize_path(urlparse(loc).path or "/")
-            if product_file or is_platform_product_path(loc_path):
-                found.append(loc)
+        found.extend(products)
     return found
+
+
+def _product_targets(client: ReadOnlyClient, html: str, origin: str, groups) -> list[str]:
+    chosen: list[str] = []
+    candidates = html_product_candidates(html, origin)
+    candidates.extend(_sitemap_product_urls(client, origin, groups))
+    for absolute, path in iter_product_path_choices(candidates, origin, same_store):
+        if len(chosen) >= MAX_PRODUCT_PAGES:
+            break
+        if groups is not None and not allowed(groups, SCAN_TOKEN, path):
+            continue
+        if not client.allow_product(path):
+            continue
+        parsed = urlparse(absolute)
+        url = f"{parsed.scheme}://{parsed.netloc}{path}"
+        if url not in chosen:
+            chosen.append(url)
+    return chosen
+
+
+def _sitemap_product_urls(client: ReadOnlyClient, origin: str, groups) -> list[str]:
+    def fetch(path: str) -> tuple[int, str, bool] | None:
+        if groups is not None and not allowed(groups, SCAN_TOKEN, path):
+            return None
+        try:
+            client.allow_sitemap(path)
+        except ReadOnlyViolation:
+            return None
+        result = client.get(origin + path)
+        usable = result.status == 200 and not challenge(result) and not getattr(result, "offsite", "")
+        return (result.status, result.text() if usable else "", usable)
+
+    return collect_sitemap_product_urls(origin, fetch, same_store)
 
 
 def _hrefs(html: str) -> list[str]:
